@@ -12,6 +12,8 @@
 <link rel="apple-touch-icon" href="./icon-192.png">
 <style>
 *{box-sizing:border-box}body{margin:0;background:linear-gradient(150deg,#261b48,#100e25);color:#f5f0ff;font-family:system-ui,Arial;min-height:100vh}.wrap{max-width:790px;margin:auto;padding:30px 22px}.head{text-align:center;margin:25px 0 35px}.head .logo{font-size:40px}.head h1{font-size:30px;margin:8px}.head p{color:#c5b7e5}.chips{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:25px 0}.chips span{border:1px solid #544576;border-radius:25px;padding:8px 14px;color:#d8cbef}.panel{background:#1d1735;border:1px solid #5b4b80;border-radius:24px;padding:22px}textarea{background:#100e23;border:1px solid #625185;color:white;border-radius:18px;padding:20px;width:100%;height:195px;font:18px/1.8 system-ui;resize:vertical;outline:none}textarea:focus{border-color:#b79aff}.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}button{font:inherit;cursor:pointer;border-radius:14px;padding:13px 18px;border:1px solid #65518a;background:#30254c;color:#f2eaff}.main{width:100%;background:linear-gradient(90deg,#7550e7,#a06af3);border:0;font-weight:750;margin-top:16px}button:hover{filter:brightness(1.13)}button:disabled{opacity:.6;cursor:wait}.ans{margin-top:20px;background:#2a2147;border:1px solid #67528c;border-radius:18px;padding:20px;display:none}.ans h3{margin-top:0;color:#d5baff}.answerText{white-space:pre-wrap;overflow-wrap:anywhere;line-height:2;font-size:18px}.foot{color:#e9c46d;font-size:13px;margin-top:16px}.small{color:#b8a9d2;font-size:13px;margin-top:10px}.language-control{margin-top:16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}.language-control label{color:#d8cbef;font-size:15px}.language-control select{background:#30254c;color:#f5f0ff;border:1px solid #65518a;border-radius:12px;padding:10px 14px;font:inherit;min-width:160px}.attach{display:none;background:#2c2448;padding:12px;border-radius:12px;margin-top:10px}.attach button{margin:4px}.fileinfo{margin-top:8px;color:#c8b9eb;font-size:13px}@media(max-width:480px){.wrap{padding:16px}.head h1{font-size:25px}.panel{padding:15px}button{font-size:14px}}
+.answer-math{unicode-bidi:isolate}
+.answerText pre{direction:ltr;text-align:left;white-space:pre;overflow-x:auto;max-width:100%;margin:.5em 0;padding:.7em;border-radius:10px;background:#16112b}
 </style>
 </head>
 <body>
@@ -45,13 +47,53 @@ languageSelect.onchange = () => { try { localStorage.setItem('smart-study-answer
 function getAnswerLanguage(q) {
   if (languageSelect.value !== 'auto') return languageSelect.value;
   if (/[\u0600-\u06FF]/.test(q)) return 'ar';
-  if (/[a-zA-Z]/.test(q.replace(/\b[xX]\b/g,'').replace(/\d+(?:\.\d+)?\s*\*?\s*[xX]/g,''))) return 'en';
-  return 'ar';
+  // Bare equations use the Arabic interface default; prose determines its own language.
+  const words = q.replace(/\b(?:sqrt|sin|cos|tan|log|ln|exp|pi)\b(?=\s*(?:\(|[+*/=^]))/gi, '');
+  return /[a-z]{2,}/i.test(words) || (/[a-z]/i.test(words) && !/[\d=+*/^<>≤≥−-]/.test(words))
+    ? 'en' : 'ar';
 }
-function showAnswer(message,lang) {
-  $('result').textContent = message;
-  $('result').dir = lang === 'ar' ? 'rtl' : 'ltr';
-  $('result').style.textAlign = lang === 'ar' ? 'right' : 'left';
+function makePayload(question, lang) {
+  const rule = lang === 'ar' ? 'Explain in Arabic only.' : 'Explain in English only.';
+  return {question: rule + '\n\n' + question, isArabic: lang === 'ar'};
+}
+function appendAnswerText(target, text) {
+  // Isolate math without reordering or changing the original expression.
+  const math = /\\\([^\n]+?\\\)|\\\[[\s\S]+?\\\]|(?<![A-Za-z0-9_])(?:[+\-−]?\d+(?:[.,]\d+)?[a-z]?|[a-z](?![a-z]))(?:[ \t]*[=+−\-*/×÷^<>≤≥][ \t]*(?:[+\-−]?\d+(?:[.,]\d+)?[a-z]?|[a-z](?![a-z])|\([^\n()]+\)))+(?![A-Za-z0-9_])/gi;
+  let start = 0;
+  for (const match of text.matchAll(math)) {
+    target.append(document.createTextNode(text.slice(start, match.index)));
+    const expression = document.createElement('bdi');
+    expression.dir = 'ltr';
+    expression.className = 'answer-math';
+    expression.textContent = match[0].replace(/^\\[\[(]|\\[\])]$/g, '');
+    target.append(expression);
+    start = match.index + match[0].length;
+  }
+  target.append(document.createTextNode(text.slice(start)));
+}
+function formatAnswer(target, text) {
+  target.replaceChildren();
+  // Render fenced code as text, never interpret HTML from the answer.
+  const fence = /^ {0,3}\x60{3}[^\r\n\x60]*\r?\n([\s\S]*?)^ {0,3}\x60{3}[ \t]*(?=\r?$)/gm;
+  let start = 0;
+  for (const match of text.matchAll(fence)) {
+    appendAnswerText(target, text.slice(start, match.index));
+    const pre = document.createElement('pre');
+    const code = document.createElement('code');
+    pre.dir = 'ltr';
+    code.textContent = match[1].replace(/\r?\n$/, '');
+    pre.append(code);
+    target.append(pre);
+    start = match.index + match[0].length;
+  }
+  appendAnswerText(target, text.slice(start));
+}
+function showAnswer(message, lang) {
+  const target = $('result');
+  target.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  target.lang = lang;
+  target.style.textAlign = lang === 'ar' ? 'right' : 'left';
+  formatAnswer(target, message);
   $('answer').style.display = 'block';
   $('answer').scrollIntoView({behavior:'smooth',block:'nearest'});
 }
@@ -95,7 +137,7 @@ $('solve').onclick = async () => {
     const response = await fetch(API_URL, {
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({question:q,isArabic:ar}),
+      body:JSON.stringify(makePayload(q, lang)),
       signal:controller.signal
     });
     const data = await response.json();
