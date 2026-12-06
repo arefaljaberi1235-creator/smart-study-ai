@@ -1,10 +1,12 @@
 'use strict';
 
 const PREFIX = 'smart-study-ai-';
-const CACHE = PREFIX + 'pwa-v8';
+const CACHE = PREFIX + 'pwa-v9';
 const scope = new URL(self.registration.scope);
 const page = new URL('index.html', scope);
-const assets = ['manifest.webmanifest', 'icon-192.png', 'icon-512.png']
+const modules = ['attachment-ui.mjs', 'image-ocr.mjs', 'document-text.mjs', 'legacy-office.mjs'];
+const moduleAssets = new Set(modules.map(name => new URL(name, scope).href));
+const assets = ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', ...modules]
   .map(name => new URL(name, scope).href);
 const staticAssets = new Set(assets);
 
@@ -72,6 +74,16 @@ self.addEventListener('fetch', event => {
     event.respondWith(openPage(request, url));
   } else if (staticAssets.has(url.href)) {
     event.respondWith((async () => {
+      if (moduleAssets.has(url.href)) {
+        try {
+          const live = await fetch(request, {cache:'no-cache'});
+          if (live.ok) {
+            try { const cache = await caches.open(CACHE); await cache.put(request, live.clone()); } catch {}
+            return live;
+          }
+          if (live.status < 500) return live;
+        } catch {}
+      }
       try {
         const cache = await caches.open(CACHE);
         const saved = await cache.match(request);
