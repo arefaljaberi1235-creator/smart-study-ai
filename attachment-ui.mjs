@@ -72,6 +72,7 @@ export function mountAttachments(doc = document, modules = {}) {
     const timeout = duration(controller);
     const signal = controller.signal;
     status('جاري استخراج النص هنا على جهازك…');
+    let imageConfidence;
     const onProgress = update => {
       if (pending !== controller || signal.aborted) return;
       const value = typeof update === 'number' ? update : update?.progress;
@@ -85,7 +86,7 @@ export function mountAttachments(doc = document, modules = {}) {
         ['jpg','jpeg','jfif','png','webp','bmp','gif','avif','heic','heif','tif','tiff','ico'].includes(extension);
       const options = {signal,onProgress};
       const result = image
-        ? await (await loadImages()).extractImageText(blob, options)
+        ? await (await loadImages()).extractImageText(blob, { ...options, onConfidence: value => { imageConfidence = value; } })
         : await (await loadDocs()).extractDocumentText(blob, {
           ...options,
           extractImageText: async (page, pageOptions = {}) => (await loadImages()).extractImageText(page, {
@@ -104,7 +105,9 @@ export function mountAttachments(doc = document, modules = {}) {
       const clipped = text.length >= MAX_PREVIEW;
       status(clipped
         ? 'المعاينة تعرض بداية النص فقط. اختر منها الجزء اللي تبي تسأل عنه.'
-        : 'راجع النص وعدّله قبل إضافته. الملف نفسه ما ينرسل للخادم.');
+        : image && Number.isFinite(imageConfidence) && imageConfidence < 70
+          ? 'قراءة الصورة مب مؤكدة. صحّح النص في المعاينة أو صوّر السؤال عن قرب قبل إضافته.'
+          : 'راجع النص وعدّله قبل إضافته. الملف نفسه ما ينرسل للخادم.');
     } catch (error) {
       if (pending === controller) status(errorMessage(error, signal.reason === 'time-limit'));
     } finally {

@@ -148,7 +148,7 @@ async function toPng(file, mime, signal) {
 
 export function makeImageExtractor({getEngine = loadScript, normalize = toPng,
   timeoutMs = TIMEOUT_MS} = {}) {
-  return async function extract(file, {signal, onProgress} = {}) {
+  return async function extract(file, {signal, onProgress, onConfidence} = {}) {
     if (signal?.aborted) throw problem('ocr-aborted');
     if (!file || typeof file.slice !== 'function' || !Number.isFinite(file.size) || file.size < 1) {
       throw problem('image-empty');
@@ -209,6 +209,8 @@ export function makeImageExtractor({getEngine = loadScript, normalize = toPng,
         const result = await worker.recognize(png);
         const value = result?.data?.text?.replace(/\u0000/g, '')?.trim();
         if (!value) throw problem('ocr-no-text');
+        const confidence = result?.data?.confidence;
+        if (Number.isFinite(confidence)) { try { onConfidence?.(confidence); } catch {} }
         progress(1, 'done');
         return value;
       })()]);
