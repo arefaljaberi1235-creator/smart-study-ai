@@ -46,7 +46,7 @@
 <p id="attachmentStatus" class="small" role="status" aria-live="polite" hidden></p>
 <div class="language-control"><label for="answerLanguage">لغة الإجابة / Answer language</label><select id="answerLanguage"><option value="auto">تلقائي / Auto</option><option value="ar">العربية</option><option value="en">English</option></select></div>
 <button class="main" id="solve" type="button">✦ اسأل المعلم الذكي</button>
-<div class="row" style="justify-content:space-between"><button id="clear" type="button">↻ مسح السؤال والمرفق</button><span class="foot" id="connectionStatus">● مساعد ذكي متصل بالخادم</span></div>
+<div class="row" style="justify-content:space-between"><button id="clear" type="button">↻ مسح السؤال والمرفق</button><span class="foot" id="connectionStatus">● أرسل سؤالاً لاختبار خدمة الإجابة</span></div>
 <section class="ans" id="answer" aria-live="polite"><h3>✦ الإجابة</h3><div class="answerText" id="result"></div></section>
 </section>
 <p class="small" style="text-align:center">Smart Study AI — حل الأسئلة باستخدام مساعد ذكاء اصطناعي. راجع النص المستخرج قبل إرسال السؤال.</p>
@@ -55,6 +55,49 @@
 const $ = id => document.getElementById(id);
 const API_URL = 'https://inlzzlbzyltqbiissacu.supabase.co/functions/v1/make-server-3711d6fd/ask';
 let controller = null;
+const idleButton = '✦ اسأل المعلم الذكي';
+function setServiceStatus(state) {
+  $('connectionStatus').textContent = {
+    idle:'● أرسل سؤالاً لاختبار خدمة الإجابة',
+    pending:'● جاري طلب الإجابة',
+    ready:'● وصلت إجابة من الخدمة',
+    error:'● لم تصل إجابة من الخدمة'
+  }[state];
+}
+function failure(kind, status) {
+  return Object.assign(new Error(kind), {kind, status});
+}
+async function requestAnswer(q, lang, signal) {
+  const body = JSON.stringify(makePayload(q, lang));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let response;
+    try {
+      response = await fetch(API_URL, {
+        method:'POST', headers:{'Content-Type':'application/json'}, body, signal
+      });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw failure('network');
+    }
+    if (!response.ok) {
+      if (attempt === 0 && [502, 503, 504].includes(response.status)) {
+        try { await response.body?.cancel(); } catch {}
+        if (signal.aborted) throw signal.reason;
+        continue;
+      }
+      throw failure(response.status === 429 ? 'busy' : 'service', response.status);
+    }
+    let data;
+    try { data = await response.json(); }
+    catch (error) {
+      if (signal.aborted) throw error;
+      throw failure('invalid', response.status);
+    }
+    if (typeof data?.answer !== 'string' || !data.answer.trim())
+      throw failure('invalid', response.status);
+    return data.answer.trim();
+  }
+}
 const languageSelect = $('answerLanguage');
 try { const saved = localStorage.getItem('smart-study-answer-language'); if (['auto','ar','en'].includes(saved)) languageSelect.value = saved; } catch (_) {}
 languageSelect.onchange = () => { try { localStorage.setItem('smart-study-answer-language',languageSelect.value); } catch (_) {} };
@@ -113,47 +156,58 @@ function showAnswer(message, lang) {
 }
 $('sample').onclick = () => { $('question').value = '2x + 3 = 15'; $('question').focus(); };
 $('clear').onclick = () => {
-  if (controller) controller.abort();
+  const previous = controller;
+  controller = null;
+  previous?.abort();
   $('question').value = '';
   document.dispatchEvent(new Event('study:clear-attachments'));
   $('answer').style.display = 'none';
   $('solve').disabled = false;
-  $('solve').textContent = '✦ اسأل المعلم الذكي';
+  $('solve').textContent = idleButton;
+  setServiceStatus('idle');
 };
 $('solve').onclick = async () => {
+  if (controller) return;
   const q = $('question').value.trim();
   const lang = getAnswerLanguage(q);
   const ar = lang === 'ar';
   if (!q) { showAnswer(ar ? 'اكتب سؤالك أولاً.' : 'Please enter your question first.',lang); return; }
+  if (q.length > 6000) {
+    showAnswer(ar ? 'اختصر السؤال إلى 6000 حرف أو أقل.' : 'Shorten your question to 6,000 characters or fewer.',lang);
+    return;
+  }
+  const request = new AbortController();
+  controller = request;
+  const timeout = setTimeout(() => request.abort(), 45000);
   $('solve').disabled = true;
   $('solve').textContent = ar ? 'جاري حل السؤال...' : 'Solving...';
+  setServiceStatus('pending');
   showAnswer(ar ? 'جاري إعداد الإجابة...' : 'Preparing your answer...',lang);
-  controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 45000);
   try {
-    const response = await fetch(API_URL, {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(makePayload(q, lang)),
-      signal:controller.signal
-    });
-    const data = await response.json();
-    if (!response.ok || typeof data.answer !== 'string' || !data.answer.trim()) {
-      throw new Error(data.error || `HTTP ${response.status}`);
-    }
-    showAnswer(data.answer.trim(),lang);
-  } catch (err) {
-    if (err.name === 'AbortError') {
-      showAnswer(ar ? 'انتهت مهلة الاتصال. حاول مرة أخرى.' : 'Request timed out. Please try again.',lang);
-    } else {
-      console.error('AI request failed:',err);
-      showAnswer(ar ? 'تعذر الاتصال بالمساعد الذكي. تحقق من إعدادات الخادم ثم حاول مرة أخرى.' : 'Could not connect to the AI tutor. Check the server settings and try again.',lang);
-    }
+    const answer = await requestAnswer(q, lang, request.signal);
+    if (controller !== request) return;
+    setServiceStatus('ready');
+    showAnswer(answer,lang);
+  } catch (error) {
+    if (controller !== request) return;
+    setServiceStatus('error');
+    const kind = request.signal.aborted ? 'timeout' : error.kind || 'service';
+    const messages = {
+      timeout:['انتهت مهلة طلب الإجابة. سؤالك ما انمسح؛ حاول مرة ثانية.','The request timed out. Your question is still there; try again.'],
+      network:['تعذّر الوصول إلى خدمة الإجابة. تحقق من الإنترنت وحاول مرة ثانية.','Could not reach the answer service. Check your internet connection and try again.'],
+      busy:['خدمة الإجابة مشغولة. انتظر شوي وحاول مرة ثانية.','The answer service is busy. Wait a moment and try again.'],
+      invalid:['وصل رد من الخدمة من دون إجابة. سؤالك ما انمسح؛ حاول مرة ثانية.','The service returned no answer. Your question is still there; try again.'],
+      service:['خدمة الإجابة رجّعت خطأ. سؤالك ما انمسح. إذا كان من صورة، راجع النص المستخرج قبل إعادة المحاولة.','The answer service returned an error. Your question is still there. If it came from an image, check the extracted text before retrying.']
+    };
+    console.warn('Tutor request:', kind, error.status || '');
+    showAnswer(messages[kind][ar ? 0 : 1],lang);
   } finally {
     clearTimeout(timeout);
-    controller = null;
-    $('solve').disabled = false;
-    $('solve').textContent = '✦ اسأل المعلم الذكي';
+    if (controller === request) {
+      controller = null;
+      $('solve').disabled = false;
+      $('solve').textContent = idleButton;
+    }
   }
 };
 </script>
