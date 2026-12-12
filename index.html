@@ -32,6 +32,7 @@
 <div class="attach" id="attachMenu" hidden>
 <button id="cameraBtn" type="button">📷 تصوير بالكاميرا</button>
 <button id="fileBtn" type="button">📎 اختيار صورة أو مستند</button>
+<div class="language-control"><label for="ocrLanguage">لغة قراءة الصورة</label><select id="ocrLanguage"><option value="auto">عربي + English</option><option value="ar">العربية فقط</option><option value="en">English only</option></select></div>
 <div class="small">نحاول قراءة النص على جهازك. الحد الأقصى للملف 18 ميغابايت. يشمل PDF وWord وExcel وPowerPoint وOpenDocument والنصوص. بعض صيغ الصور تعتمد على المتصفح.</div>
 </div>
 <input id="camera" type="file" accept="image/*" capture="environment" hidden>
@@ -40,7 +41,7 @@
 <p id="attachmentName" class="fileinfo"></p>
 <label for="attachmentText">معاينة النص المستخرج</label>
 <textarea id="attachmentText" dir="auto" placeholder="يظهر النص هنا عندما تكتمل القراءة."></textarea>
-<div class="row"><button id="attachmentInsert" type="button" disabled>أضف النص إلى السؤال</button><button id="attachmentRemove" type="button">إزالة المرفق</button></div>
+<div class="row"><button id="attachmentInsert" type="button" disabled>أضف النص إلى السؤال</button><button id="attachmentRetry" type="button" hidden>أعد قراءة الصورة</button><button id="attachmentRemove" type="button">إزالة المرفق</button></div>
 <p class="small">الملف نفسه يبقى على جهازك. النص اللي تختاره ينرسل لخادم المعلّم الذكي فقط لما تضغط «اسأل».</p>
 </section>
 <p id="attachmentStatus" class="small" role="status" aria-live="polite" hidden></p>
