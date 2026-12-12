@@ -29,14 +29,18 @@ export function mountAttachments(doc = document, modules = {}) {
   const note = get('attachmentStatus'), title = get('attachmentName');
   const insert = get('attachmentInsert'), remove = get('attachmentRemove');
   const question = get('question'), solve = get('solve');
+  const ocrLanguage = get('ocrLanguage'), retry = get('attachmentRetry');
   const loadImages = modules.image ?? (() => import('./image-ocr.mjs'));
   const loadDocs = modules.document ?? (() => import('./document-text.mjs'));
-  let pending, blocking = false;
+  let pending, pickedImage, blocking = false;
 
   function status(text) { note.textContent = text; note.hidden = !text; }
   function reset() {
     pending?.abort();
     pending = undefined;
+    pickedImage = undefined;
+    if (retry) retry.hidden = true;
+    output.disabled = false;
     blocking = false;
     menu.hidden = true;
     attach.setAttribute('aria-expanded', 'false');
@@ -60,6 +64,11 @@ export function mountAttachments(doc = document, modules = {}) {
   async function read(blob, fromCamera) {
     reset();
     if (!blob) return;
+    const extension = extOf(blob.name);
+    const knownDoc = ['pdf','doc','docx','docm','rtf','odt','xls','xlsx','xlsm','xlsb','ods','ppt','pptx','pptm','odp','txt','csv','tsv','md','html','htm','xml','json','log'].includes(extension);
+    const image = fromCamera || (!knownDoc && String(blob.type || '').startsWith('image/')) ||
+      ['jpg','jpeg','jfif','png','webp','bmp','gif','avif','heic','heif','tif','tiff','ico'].includes(extension);
+    if (image) pickedImage = {blob,fromCamera};
     title.textContent = blob.name || 'صورة من الكاميرا';
     panel.hidden = false;
     blocking = true;
@@ -71,6 +80,7 @@ export function mountAttachments(doc = document, modules = {}) {
     pending = controller;
     const timeout = duration(controller);
     const signal = controller.signal;
+    output.disabled = true;
     status('جاري استخراج النص هنا على جهازك…');
     let imageConfidence;
     const onProgress = update => {
@@ -80,24 +90,20 @@ export function mountAttachments(doc = document, modules = {}) {
         status('جاري استخراج النص: ' + Math.round(value * 100) + '٪');
     };
     try {
-      const extension = extOf(blob.name);
-      const knownDoc = ['pdf','doc','docx','docm','rtf','odt','xls','xlsx','xlsm','xlsb','ods','ppt','pptx','pptm','odp','txt','csv','tsv','md','html','htm','xml','json'].includes(extension);
-      const image = fromCamera || (!knownDoc && String(blob.type || '').startsWith('image/')) ||
-        ['jpg','jpeg','jfif','png','webp','bmp','gif','avif','heic','heif','tif','tiff','ico'].includes(extension);
-      const options = {signal,onProgress};
+      const options = {signal,onProgress,language:ocrLanguage?.value};
       const result = image
         ? await (await loadImages()).extractImageText(blob, { ...options, onConfidence: value => { imageConfidence = value; } })
         : await (await loadDocs()).extractDocumentText(blob, {
           ...options,
           extractImageText: async (page, pageOptions = {}) => (await loadImages()).extractImageText(page, {
-            signal, onProgress, ...pageOptions,
+            ...options, ...pageOptions,
           }),
         });
       if (signal.aborted) throw new Error('aborted');
       if (pending !== controller) return;
       const text = normalizePreview(result);
       if (!text) {
-        status('ما ظهر نص واضح في المرفق. جرّب صورة أوضح أو ملفاً فيه نص قابل للقراءة.');
+        status('ما ظهر نص واضح. جرّب صورة أوضح أو اكتب السؤال في المعاينة وأضفه يدوياً.');
         return;
       }
       output.value = text.slice(0, MAX_PREVIEW);
@@ -109,10 +115,16 @@ export function mountAttachments(doc = document, modules = {}) {
           ? 'قراءة الصورة مب مؤكدة. صحّح النص في المعاينة أو صوّر السؤال عن قرب قبل إضافته.'
           : 'راجع النص وعدّله قبل إضافته. الملف نفسه ما ينرسل للخادم.');
     } catch (error) {
-      if (pending === controller) status(errorMessage(error, signal.reason === 'time-limit'));
+      if (pending === controller) status(errorMessage(error, signal.reason === 'time-limit') +
+        ' تقدر تكتب نص السؤال في المعاينة وتضيفه يدوياً.');
     } finally {
       clearTimeout(timeout);
-      if (pending === controller) pending = undefined;
+      if (pending === controller) {
+        pending = undefined;
+        output.disabled = false;
+        insert.disabled = !output.value.trim();
+        if (retry) retry.hidden = !pickedImage;
+      }
     }
   }
   attach.disabled = false;
@@ -125,6 +137,10 @@ export function mountAttachments(doc = document, modules = {}) {
   camera.addEventListener('change', event => {const picked = event.target.files?.[0]; if (picked) void read(picked, true);});
   file.addEventListener('change', event => {const picked = event.target.files?.[0]; if (picked) void read(picked, false);});
   remove.addEventListener('click', reset);
+  output.addEventListener('input', () => { if (!pending) insert.disabled = !output.value.trim(); });
+  retry?.addEventListener('click', () => {
+    if (pickedImage && !pending) void read(pickedImage.blob, pickedImage.fromCamera);
+  });
   insert.addEventListener('click', () => {
     const combined = combineQuestion(question.value, output.value);
     if (combined === null) {

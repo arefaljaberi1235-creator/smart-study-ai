@@ -148,7 +148,7 @@ async function toPng(file, mime, signal) {
 
 export function makeImageExtractor({getEngine = loadScript, normalize = toPng,
   timeoutMs = TIMEOUT_MS} = {}) {
-  return async function extract(file, {signal, onProgress, onConfidence} = {}) {
+  return async function extract(file, {signal, onProgress, onConfidence, language} = {}) {
     if (signal?.aborted) throw problem('ocr-aborted');
     if (!file || typeof file.slice !== 'function' || !Number.isFinite(file.size) || file.size < 1) {
       throw problem('image-empty');
@@ -187,7 +187,8 @@ export function makeImageExtractor({getEngine = loadScript, normalize = toPng,
           throw controller.signal.aborted ? controller.signal.reason : problem('ocr-engine-unavailable', error);
         }
         if (controller.signal.aborted) throw controller.signal.reason;
-        const created = await engine.createWorker(['ara', 'eng'], 1, {
+        const languages = language === 'ar' ? ['ara'] : language === 'en' ? ['eng'] : ['ara', 'eng'];
+        const created = await engine.createWorker(languages, 1, {
           workerPath: ENGINE + '/worker.min.js',
           corePath: CORE,
           langPath: MODEL_PATH,
@@ -207,12 +208,28 @@ export function makeImageExtractor({getEngine = loadScript, normalize = toPng,
         worker = created;
         await worker.setParameters?.({tessedit_pageseg_mode: '3'});
         const result = await worker.recognize(png);
-        const value = result?.data?.text?.replace(/\u0000/g, '')?.trim();
-        if (!value) throw problem('ocr-no-text');
-        const confidence = result?.data?.confidence;
-        if (Number.isFinite(confidence)) { try { onConfidence?.(confidence); } catch {} }
+        const read = data => ({
+          text: data?.text?.replace(/\u0000/g, '')?.trim() ?? '',
+          confidence: Number.isFinite(data?.confidence) ? data.confidence : undefined,
+        });
+        let best = read(result?.data);
+        if (!best.text || (best.confidence !== undefined && best.confidence < 72)) {
+          try {
+            // Sparse mode finds isolated text in a photo with lots of background.
+            await worker.setParameters?.({tessedit_pageseg_mode: '11'});
+            const alternative = read((await worker.recognize(png))?.data);
+            if (alternative.text && (!best.text ||
+                (alternative.text.length >= best.text.length * 0.8 &&
+                 alternative.confidence > best.confidence + 5))) best = alternative;
+          } catch (error) {
+            if (!best.text || controller.signal.aborted) throw error;
+          }
+        }
+        if (controller.signal.aborted) throw controller.signal.reason;
+        if (!best.text) throw problem('ocr-no-text');
+        if (best.confidence !== undefined) { try { onConfidence?.(best.confidence); } catch {} }
         progress(1, 'done');
-        return value;
+        return best.text;
       })()]);
     } catch (error) {
       if (error?.code) throw error;

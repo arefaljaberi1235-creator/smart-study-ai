@@ -1,7 +1,7 @@
 'use strict';
 
 const PREFIX = 'smart-study-ai-';
-const CACHE = PREFIX + 'pwa-v10';
+const CACHE = PREFIX + 'pwa-v11';
 const scope = new URL(self.registration.scope);
 const page = new URL('index.html', scope);
 const modules = ['attachment-ui.mjs', 'image-ocr.mjs', 'document-text.mjs', 'legacy-office.mjs'];
